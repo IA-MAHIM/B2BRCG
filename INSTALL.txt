@@ -1,0 +1,7 @@
+REAL CAPITA — LOCAL ASSISTANT DEPLOYMENT FIX
+
+Upload the CONTENTS of this ZIP directly into the B2BRCG repository root on branch main. Replace matching files and retain all other existing assets. Do not create an outer folder. Check that assets/js/rc-update.js contains Smart catalog assistant · Local v4. All nine HTML files reference the local-4 script version. Commit, confirm Pages deployment succeeds, and open the website with a hard refresh.
+
+Test: Find a solar panel in 20k. The original demo catalog contains Monocrystalline Solar Panel (RC-1019), BDT 9,800/unit, MOQ 15, minimum goods cost BDT 147,000. A per-unit search should return it and warn that MOQ exceeds budget. A total-order search should exclude it. This patch is local, no external AI API. It preserves existing browser data.
+
+If you edited the HTML files after the prior update, merge the script and stylesheet version references instead of overwriting those edits.

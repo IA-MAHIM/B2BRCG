@@ -163,27 +163,115 @@
     const metrics=$('.metric-grid',main);if(metrics)metrics.after(sec);else main.append(sec);
   }
   function chatbot(){
-    const endpoint=String(window.RC_UPDATE_CONFIG?.chatbotEndpoint||'').trim();
-    const wrap=document.createElement('div');wrap.className='rc-chat-root';wrap.innerHTML=`<button id="rcChatToggle" class="rc-chat-toggle" type="button" aria-label="Open sourcing assistant" aria-expanded="false">${chatIcon}<span>Ask assistant</span></button><section class="rc-chat-panel" id="rcChatPanel" hidden aria-label="Sourcing assistant"><header><div><strong>Real Capita Assistant</strong><small>${endpoint?'AI connection configured':'Local support assistant'}</small></div><button id="rcChatClose" type="button" aria-label="Close assistant">×</button></header><div id="rcChatMessages" class="rc-chat-messages" role="log" aria-live="polite"></div><div class="rc-chat-quick"><button data-question="How do I track my shipment?">Track shipment</button><button data-question="How do I request a quotation?">Request quote</button><button data-question="How do I find products?">Find products</button></div><form id="rcChatForm"><label class="rc-visually-hidden" for="rcChatInput">Message</label><input id="rcChatInput" placeholder="Ask about sourcing…" required maxlength="500" autocomplete="off"><button type="submit" aria-label="Send message">${arrow}</button></form><small class="rc-chat-foot">${endpoint?'Messages are sent to the configured company service.':'Preview: predefined help, not live generative AI.'} Do not enter confidential information.</small></section>`;
+    const wrap=document.createElement('div');wrap.className='rc-chat-root';wrap.innerHTML=`<button id="rcChatToggle" class="rc-chat-toggle" type="button" aria-label="Open sourcing assistant" aria-expanded="false">${chatIcon}<span>Ask assistant</span></button><section class="rc-chat-panel" id="rcChatPanel" hidden aria-label="Sourcing assistant"><header><div><strong>Real Capita Assistant</strong><small id="rcAssistantMode">Smart catalog assistant · Local v4</small></div><div class="rc-chat-header-actions"><button id="rcChatReset" type="button" aria-label="Start new conversation" title="New conversation">↻</button><button id="rcChatClose" type="button" aria-label="Close assistant">×</button></div></header><div id="rcChatMessages" class="rc-chat-messages" role="log" aria-live="polite"></div><div class="rc-chat-quick"><button data-question="Help me start a business">Start a business</button><button data-question="Find solar panels in 20k">Solar panels under ৳20k</button><button data-question="Track RCG-1002">Track order</button></div><form id="rcChatForm"><label class="rc-visually-hidden" for="rcChatInput">Message</label><input id="rcChatInput" placeholder="Find a product, set a budget…" required maxlength="1000" autocomplete="off"><button type="submit" aria-label="Send message">${arrow}</button></form><small class="rc-chat-foot">Free local assistant · No external AI service. Prices are indicative; use sample data only.</small></section>`;
     document.body.append(wrap);
-    const toggle=$('#rcChatToggle'),panel=$('#rcChatPanel'),input=$('#rcChatInput'),msgs=$('#rcChatMessages');
-    function message(text,type='bot',links=[]){const row=document.createElement('div');row.className='rc-msg '+type;const txt=document.createElement('p');txt.textContent=text;row.append(txt);links.forEach(l=>{const a=document.createElement('a');a.href=l.href;a.textContent=l.label;row.append(a);});msgs.append(row);msgs.scrollTop=msgs.scrollHeight;return row;}
-    function localReply(text){const q=text.toLowerCase(),id=text.match(/\bRCG-[a-z0-9]+\b/i)?.[0];if(id){const s=lookup(id);return s?{text:`${s.id}: ${statusText(s)}. Current location: ${s.location}. ${s.sample?'This is a sample shipment.':'This is a browser-local preview record.'}`,links:[{href:linkTrack(s.id),label:'View shipment journey →'}]}:{text:'I could not find that tracking number for this account. Check it on the tracking page.',links:[{href:'tracking.html',label:'Track shipment →'}]};}
-      if(/track|where.*(order|product)|warehouse|delivery|shipment|shipping|parcel|customs|ট্র্যাক|ডেলিভারি/i.test(q))return {text:'Open Track shipment and enter your RCG tracking number. You can follow stages from the China warehouse through international transit, customs, Dhaka warehouse, local delivery and delivery confirmation. Try sample RCG-1001.',links:[{href:'tracking.html',label:'Open tracking →'}]};
-      if(/quote|rfq|bulk|minimum|moq|quotation|price|cost|দাম/i.test(q))return {text:'Open a product in the catalog and submit a quotation request with quantity, company details and specifications. MOQ is the minimum order quantity. Final pricing is confirmed by the sourcing team.',links:[{href:'catalog.html',label:'Browse products →'}]};
-      if(/login|log in|register|sign in|account|profile|business account/i.test(q))return {text:'Create a business buyer account or sign in to access the buyer dashboard and company profile. This preview stores data only in the current browser.',links:[{href:'register.html',label:'Register →'},{href:'login.html',label:'Sign in →'}]};
-      if(/product|catalog|search|find|sourc|china|supplier/i.test(q))return {text:'Use the product catalog to search by keyword, filter by category or MOQ, and open full product detail pages. Real Capita coordinates sourcing from Chinese suppliers.',links:[{href:'catalog.html',label:'Explore catalog →'}]};
-      if(/contact|human|support|agent|help/i.test(q))return {text:'For a business inquiry, use the official Real Capita contact channels. You can also submit a quotation request from a product page.',links:[{href:'catalog.html',label:'Product catalog →'}]};
-      if(/^(hi|hello|hey|assalamu alaikum|thanks|thank you)[!. ]*$/i.test(q))return {text:'Hello! I can guide you through product search, quotations, business accounts and shipment tracking.'};
-      return {text:'I can help with product search, RFQs, business registration and tracking numbers. For other questions, please contact the sourcing team through its official channels.'};
+    const toggle=$('#rcChatToggle'),panel=$('#rcChatPanel'),input=$('#rcChatInput'),msgs=$('#rcChatMessages'),btn=$('#rcChatForm button');
+    let busy=false, lastSearch='', lastProducts=[], lastTracking='', businessMode=false, lastBudget=null, lastMode='unit', lastQty=null;
+    const digits = s => String(s??'').replace(/[০-৯]/g,d=>String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+    const normalize = s => digits(s).toLowerCase().replace(/সোলার\s*প্যানেল|সৌর\s*প্যানেল/g,'solar panel').replace(/ব্যাটারি/g,'battery').replace(/ইনভার্টার/g,'inverter').replace(/সোলার/g,'solar').replace(/[^\p{L}\p{M}\p{N}]+/gu,' ').trim().replace(/\bpanels\b/g,'panel').replace(/\bbatteries\b/g,'battery').replace(/\b(inverters|motors|helmets|pumps|shoes|fans|products|items|bags|pcs|pieces)\b/g,x=>x==='shoes'?'shoe':x==='pcs'||x==='pieces'?'piece':x.slice(0,-1));
+    const stop=new Set('a an the i me my we our you your us can could would should please want need help find search show look looking for get buy buying sell selling start starting business in on at from to of and or with under below less than around about how what is are do does have has there any product catalog website websites site sites list available recommend suggest some suitable best cheapest cheaper cheap more price prices cost budget taka bdt tk unit units moq quantity order import wholesale sourcing bangladesh china new idea ideas plan plans launch begin startup setup set up resell resale within maximum max up upto per total stock overall each only affordable one ones something anything compare sort lowest limit minimum goods spend spending have got this that those these it them piece pieces pcs not over above now instead same options option other otherwise all everything can afford money which clear remove without change increase decrease lower higher different tell me please much currently can afford  খুঁজে দাও দেখাও চাই মধ্যে টাকার টাকা হাজার লাখ লক্ষ বাজেট কিনতে পণ্য কি আছে আমার'.split(' '));
+    const num=n=>{if(n===null||n===undefined||typeof n==='boolean'||String(n).trim()==='')return null;const v=Number(digits(n).replace(/,/g,''));return Number.isFinite(v)&&v>=0?v:null;};
+    const amountPattern = String.raw`(?:(?:৳|BDT|TK\.?|taka)\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k\b|thousand\b|lakh\b|lac\b|crore\b|হাজার|লাখ|লক্ষ|কোটি)?\s*(?:৳|BDT\b|TK\b\.?|taka\b|টাকার|টাকা)?`;
+    function budgetInfo(q){
+      const raw=digits(q), foreign=/\b(?:usd|eur|gbp|dollars?|rupees?|inr)\b|[$€£₹]/i.test(raw);
+      if(foreign)return {unsupported:true,clean:raw};
+      const patterns=[
+        new RegExp(String.raw`(?:\b(?:under|below|within|less than|no more than|not more than|not over|up to|upto|max(?:imum)?|budget(?:\s+(?:of|is|around|limit))?|around|about|in|for|at|have|got|spend)\s*[:=]?\s*|বাজেট\s*[:=]?\s*)`+amountPattern+String.raw`(?![\da-z]|[.,]\d|\s*(?:w(?:att)?s?|kw|v|volt|ah|mah|kg|mm|cm|pcs|pieces|units|sets|panels|items)\b)`,'i'),
+        /(?:৳|\b(?:BDT|TK\.?|taka)\b)\s*(\d[\d,]*(?:\.\d+)?)\s*(k\b|thousand\b|lakh\b|lac\b|crore\b|হাজার|লাখ|লক্ষ|কোটি)?/i,
+        /(\d[\d,]*(?:\.\d+)?)\s*(k\b|thousand\b|lakh\b|lac\b|crore\b|হাজার|লাখ|লক্ষ|কোটি)(?:\s*(?:৳|BDT\b|TK\b|taka\b|টাকার|টাকা))?/i,
+        /(\d[\d,]*(?:\.\d+)?)\s*(?:৳|BDT\b|TK\b|taka\b|টাকার|টাকা)/i,
+        /^(\d[\d,]*(?:\.\d+)?)\s*$/
+      ];
+      for(const re of patterns){const m=raw.match(re);if(!m)continue;const value=num(m[1])*({k:1000,thousand:1000,lakh:100000,lac:100000,crore:10000000,'হাজার':1000,'লাখ':100000,'লক্ষ':100000,'কোটি':10000000}[String(m[2]||'').toLowerCase()]||1);if(Number.isFinite(value)&&value>=0)return {value,clean:(raw.slice(0,m.index)+' '+raw.slice(m.index+m[0].length)).trim()};}
+      return {value:null,clean:raw};
     }
-    let busy=false;
-    async function send(text){text=String(text||'').trim();if(!text||busy)return;message(text,'user');input.value='';if(!endpoint){const r=localReply(text);message(r.text,'bot',r.links);return;}
-      let u;try{u=new URL(endpoint,location.href);}catch(e){}if(!u||u.protocol!=='https:'){const r=localReply(text);message('AI endpoint must use HTTPS. '+r.text,'bot',r.links);return;}busy=true;const btn=$('#rcChatForm button');btn.disabled=true;const pending=message('Connecting…');try{const res=await fetch(u.href,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({message:text}),signal:AbortSignal.timeout(15000)});if(!res.ok)throw Error('AI unavailable');const json=await res.json();if(typeof json.reply!=='string'||!json.reply.trim())throw Error('Invalid reply');pending.remove();message(json.reply.slice(0,6000));}catch(e){pending.remove();const r=localReply(text);message('AI service unavailable. '+r.text,'bot',r.links);}finally{busy=false;btn.disabled=false;}}
+    const tokens=s=>[...new Set(normalize(s).split(' ').filter(x=>x.length>1&&!stop.has(x)&&!/^\d+$/.test(x)))];
+    const quantityInfo=q=>{const m=digits(q).match(/\b(\d[\d,]*)\s*(?:pcs|pieces|units|sets|items)\b/i);const n=m?num(m[1]):null;return n&&Number.isSafeInteger(n)?n:null;};
+    const img=p=>typeof p.image==='string'&&/^[\w.-]+\.(svg|png|jpe?g|webp)$/i.test(p.image)?'assets/images/'+p.image:'assets/images/carton.svg';
+    function message(text,type='bot',links=[],products=[]){
+      const row=document.createElement('div');row.className='rc-msg '+type;const txt=document.createElement('p');txt.textContent=text;row.append(txt);
+      links.forEach(l=>{const a=document.createElement('a');a.href=l.href;a.textContent=l.label;row.append(a);});
+      products.slice(0,5).forEach(p=>{const a=document.createElement('a');a.className='rc-chat-product';a.href=linkProduct(p.id);const im=document.createElement('img');im.src=img(p);im.alt='';im.loading='lazy';im.onerror=()=>{im.hidden=true};const block=document.createElement('div'),name=document.createElement('strong'),meta=document.createElement('small');name.textContent=p.name;const price=num(p.price),moq=num(p.moq);meta.textContent=(price===null?'Price on request':money(price)+' / '+(p.unit||'unit'))+' · MOQ '+(moq===null?'on request':moq);block.append(name,meta);a.append(im,block);row.append(a);});
+      msgs.append(row);msgs.scrollTop=msgs.scrollHeight;return row;
+    }
+    async function getCatalog(){try{const list=await api.getProducts({});if(Array.isArray(list))return list.filter(p=>p&&p.id&&p.name);}catch(e){}return Array.isArray(data?.products)?data.products.filter(p=>p&&p.id&&p.name):[];}
+    function matches(q,products){
+      const pid=String(q).match(/^RC-[\w-]+$/i)?.[0];if(pid)return {exact:products.filter(p=>String(p.id).toLowerCase()===pid.toLowerCase()),related:[]};
+      const ts=tokens(q);if(!ts.length)return {exact:[],related:[]};
+      const words=s=>new Set(normalize(s).split(' '));
+      const scored=products.map(p=>{const names=words(p.name),category=words(p.category),all=words([p.name,p.category,p.description,...(Array.isArray(p.specs)?p.specs:[])].join(' '));const hit=ts.filter(t=>all.has(t)).length,nh=ts.filter(t=>names.has(t)).length,ch=ts.filter(t=>category.has(t)).length;return {p,hit,nh,ch,score:nh*6+ch*2+hit};}).filter(x=>x.hit).sort((a,b)=>b.score-a.score);
+      // Exact means all requested keywords appear in the product name or category. A description mentioning panels does not turn an inverter into a panel.
+      const exact=scored.filter(x=>x.nh===ts.length||x.ch===ts.length||(x.nh>0&&ts.every(t=>words(x.p.name+' '+x.p.category).has(t))));
+      return {exact:exact.map(x=>x.p),related:scored.filter(x=>!exact.includes(x)).map(x=>x.p)};
+    }
+    function businessAdvice(b){return 'A practical way to start a small import/resale business in Bangladesh:\n1. Choose a customer group and validate demand.\n2. Compare products by price, MOQ, warranty and competition.\n3. Request a sample and landed-cost quotation.\n4. Reserve money for freight, customs, delivery and returns.\n5. Start with a small test order.\n'+(b!==null?'Your stated budget is '+money(b)+'. The catalog goods cost is not the total import cost.\n':'')+'Tell me your preferred product category or budget and I can show catalog options.';}
+    function trackReply(q){const id=q.match(/\bRCG-[a-z0-9]+\b/i)?.[0]||(/\b(it|that|same|when|arrival|delivered|now)\b/i.test(q)?lastTracking:'');if(id){lastTracking=id;const s=lookup(id);return s?{text:`${s.id}: ${statusText(s)}. Current location: ${s.location}. Last recorded update: ${dateLabel(s.events?.at(-1)?.at)}. ${s.sample?'This is a sample shipment.':'This is a browser-local preview record.'} I cannot confirm a live arrival time.`,links:[{href:linkTrack(s.id),label:'View shipment journey →'}]}:{text:'I could not find an accessible shipment for that tracking number. Check the ID or sign in to the corresponding account.',links:[{href:'tracking.html',label:'Track shipment →'}]};}return {text:'Enter your RCG tracking number to check its recorded stage, location and history. Try sample RCG-1002. Real-time carrier updates are not connected.',links:[{href:'tracking.html',label:'Track shipment →'}]};}
+    function isTracking(q){return /\bRCG-[a-z0-9]+\b|\b(track(?:ing)?|shipment|parcel|warehouse|customs clearance)\b|where.*(?:my order|my product)|ট্র্যাক/i.test(q)||!!(lastTracking&&/^(when|where|has it|is it|did it|what about delivery)/i.test(q));}
+    function localReply(q,products){
+      if(isTracking(q))return trackReply(q);
+      const parsed=budgetInfo(q), b=parsed.value??null, qty=quantityInfo(q);
+      if(parsed.unsupported)return {text:'Catalog prices are in Bangladeshi taka (BDT). Please enter a budget in taka; I do not perform live currency conversion.'};
+      const business=/\b(start|launch|setup|set up|begin|plan|grow|new)\b.{0,50}\bbusiness\b|\bbusiness\s+(idea|plan|advice)|ব্যবসা/i.test(q);
+      const productAction=/\b(find|search|show|recommend|suggest|looking for|buy|source|compare|products?|catalog|options?)\b|খুঁজে|দেখাও|পণ্য/i.test(q);
+      const unitExplicit=/\b(per unit|per piece|each|unit price|single|one piece)\b/i.test(q), totalExplicit=/\b(total|whole order|minimum order|bulk|stock|wholesale|order budget)\b/i.test(q);
+      const noBudget=/\b(any price|no budget|remove budget|clear budget|without budget)\b/i.test(q);
+      let searchText=parsed.clean.replace(/\b\d[\d,]*\s*(?:pcs|pieces|units|sets|items)\b/gi,' ');
+      if(business&&/\b(find|search|show|recommend|suggest)\b/i.test(searchText))searchText=searchText.split(/\b(?:find|search|show|recommend|suggest)\b/i).at(-1);
+      const id=q.match(/\bRC-[\w-]+\b/i)?.[0], terms=tokens(searchText), fresh=terms.length>0||!!id;
+      const follow=!!lastSearch&&!fresh&&(b!==null||qty!==null||noBudget||unitExplicit||totalExplicit||/\b(cheaper|cheapest|lowest|compare|price|moq|quantity|more|ones|options|how much|what about)\b/i.test(q));
+      if(business)businessMode=true;
+      // A specific new product starts a new search; a bare budget or comparison refines the previous search.
+      let match=matches(searchText,products);
+      if(id){const p=products.find(x=>String(x.id).toLowerCase()===id.toLowerCase());match={exact:p?[p]:[],related:[]};}
+      if(follow)match=lastSearch==='*'?{exact:products,related:[]}:matches(lastSearch,products);
+      const recognized=match.exact.length>0||match.related.length>0;
+      const browseAll=!fresh&&!follow&&(b!==null||qty!==null)&&(productAction||business||businessMode||!lastSearch);
+      const wantSearch=follow||browseAll||(fresh&&(productAction||recognized||id||b!==null));
+      if(wantSearch){
+        if(!follow){lastSearch=browseAll?'*':id||searchText;lastBudget=null;lastQty=null;lastMode=(businessMode||totalExplicit)?'total':'unit';}
+        if(browseAll)match={exact:products,related:[]};
+        if(noBudget)lastBudget=null;else if(b!==null)lastBudget=b;
+        if(qty!==null){lastQty=qty;lastMode='total';}
+        if(unitExplicit){lastMode='unit';lastQty=null;}else if(totalExplicit||business)lastMode='total';
+        const limit=lastBudget, mode=lastMode, requested=lastQty;
+        const cost=p=>{const price=num(p.price),moq=num(p.moq);if(price===null)return null;if(requested!==null&&(moq===null||requested<Math.max(1,moq)))return null;if(mode==='unit')return price;if(moq===null)return null;return price*(requested??Math.max(1,moq));};
+        const fit=p=>{const c=cost(p);return (requested===null||c!==null)&&(limit===null||c!==null&&c<=limit);};
+        const exact=match.exact,related=match.related;
+        // Never mix cheaper unrelated items into a genuine matching result set.
+        const usingRelated=!exact.length&&related.length>0;
+        let results=(exact.length?exact:related).filter(fit);
+        if(limit!==null||/\b(cheap|cheaper|cheapest|lowest|compare|sort by price)\b/i.test(q))results.sort((a,b)=>(cost(a)??Infinity)-(cost(b)??Infinity));
+        const total=results.length;lastProducts=results.slice(0,5);
+        let text=limit!==null?'Budget: '+money(limit)+(mode==='unit'?' per unit':requested!==null?' for '+requested+' units':' for the minimum wholesale order')+'.\n':'';
+        if(requested!==null&&limit===null)text+='Requested quantity: '+requested+' units.\n';
+        if(exact.length&&total)text+=`Found ${total} ${total===1?'product':'products'}${limit!==null?' within your budget':''}${lastSearch==='*'?' in the catalog':' matching your search'}.`;
+        else if(exact.length)text+='Matching products exist, but none meet your current '+(limit!==null?'budget':'quantity')+' requirement. Try a higher budget, a different quantity or request a quotation.';
+        else if(usingRelated)text+='No exact product match in the current catalog. '+(total?'The following related items are alternatives, not the requested product.':'No related items meet your current filters.');
+        else text+='No exact or related product was found in the current catalog. Request custom sourcing or try another product name.';
+        if(total>5)text+=' Showing the first 5 of '+total+'.';
+        if(lastProducts.length){text+='\n'+lastProducts.map(p=>{const price=num(p.price),moq=num(p.moq);const minimum=price!==null&&moq!==null?price*Math.max(1,moq):null;return p.name+': '+(price===null?'price on request':money(price)+' / '+(p.unit||'unit'))+'; MOQ '+(moq??'on request')+(minimum===null?'':'; minimum goods '+money(minimum))+(requested!==null&&cost(p)!==null?'; '+requested+' units '+money(cost(p)):'')+(mode==='unit'&&limit!==null&&minimum!==null&&minimum>limit?' (minimum order exceeds this budget)':'')+'.';}).join('\n');}
+        text+='\nPrices are indicative and exclude shipping, customs and other charges.';
+        return {text:(business?businessAdvice(b)+'\n\n':'')+text,products:lastProducts,links:[{href:'catalog.html',label:'Browse complete catalog →'}]};
+      }
+      if(business||(businessMode&&b!==null))return {text:businessAdvice(b),links:[{href:'catalog.html',label:'Explore products for resale →'}]};
+      if(/\b(moq|minimum order)\b/i.test(q))return {text:'MOQ means minimum order quantity: the smallest number of units a supplier accepts. Multiply MOQ by unit price to estimate minimum goods cost, before freight and taxes.'};
+      if(/\b(profit|margin|markup|break even|landed cost|roi)\b/i.test(q))return {text:'Landed cost = goods + freight + customs/taxes + local delivery + other fees. Profit per unit = selling price − total cost per unit. Profit margin = profit ÷ selling price × 100%. Use confirmed quotations rather than sample catalog prices.'};
+      if(/\b(quote|rfq|quotation|bulk order)\b/i.test(q))return {text:'Open a product page and enter quantity, company details and specifications in the RFQ form. The sourcing team will need to confirm supplier price, shipping and delivery terms.',links:[{href:'catalog.html',label:'Browse products →'}]};
+      if(/\b(login|log in|register|sign in|account|profile)\b/i.test(q))return {text:'Create a business buyer account or sign in to manage your profile and quotation requests. This preview saves data only in the current browser.',links:[{href:'register.html',label:'Register →'},{href:'login.html',label:'Sign in →'}]};
+      if(/\b(solar|photovoltaic)\b/i.test(q))return {text:'Solar panels generate DC electricity from sunlight; inverters convert DC to AC. The right system depends on power demand, panel output, inverter compatibility and installation. Try “find solar panels in 20k”.'};
+      if(/\b(hello|hi|hey|thanks|thank you|assalamu alaikum)\b/i.test(q))return {text:'Hello! I can help you plan a business, compare catalog products and track preview shipments. Try “Find solar panels in 20k”.'};
+      return {text:'I am a free local sourcing assistant, not a general-purpose AI. I can search products by name and budget, compare minimum orders, offer basic business guidance, and look up shipment records. Try “Find solar panels in 20k” or “Show products within 50,000 taka”.',links:[{href:'catalog.html',label:'Browse catalog →'}]};
+    }
+    async function send(text){
+      text=String(text||'').trim();if(!text||busy)return;busy=true;btn.disabled=true;$('#rcChatReset').disabled=true;message(text,'user');input.value='';const pending=message('Searching…');
+      try{const r=localReply(text,await getCatalog());pending.remove();message(r.text,'bot',r.links||[],r.products||[]);}
+      catch(e){pending.remove();message('I could not read the catalog right now. Please try again or open the catalog.','bot',[{href:'catalog.html',label:'Browse catalog →'}]);}
+      finally{busy=false;btn.disabled=false;$('#rcChatReset').disabled=false;}
+    }
+    const welcome='Hi! Try “Find solar panels in 20k” or “Show products under 50,000 taka”. I can search the catalog, compare prices and minimum orders, help with business planning, and track preview shipments. All responses run locally.';
     function open(state){panel.hidden=!state;toggle.setAttribute('aria-expanded',String(state));if(state)input.focus();else toggle.focus();}
-    toggle.addEventListener('click',()=>open(panel.hidden));$('#rcChatClose').addEventListener('click',()=>open(false));panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();open(false);}});
-    $('#rcChatForm').addEventListener('submit',e=>{e.preventDefault();send(input.value);});$$('[data-question]',wrap).forEach(b=>b.addEventListener('click',()=>send(b.dataset.question)));
-    message('Hello! How can I help with your sourcing or shipment today?');
+    toggle.addEventListener('click',()=>open(panel.hidden));$('#rcChatClose').addEventListener('click',()=>open(false));$('#rcChatReset').addEventListener('click',()=>{if(busy)return;lastSearch='';lastProducts=[];lastTracking='';businessMode=false;lastBudget=null;lastMode='unit';lastQty=null;msgs.replaceChildren();message(welcome);input.focus();});panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();open(false);}});
+    $('#rcChatForm').addEventListener('submit',e=>{e.preventDefault();send(input.value);});$$('[data-question]',wrap).forEach(b=>b.addEventListener('click',()=>send(b.dataset.question)));message(welcome);
   }
   addNavigation();
   if(page==='home')cleanHome();
