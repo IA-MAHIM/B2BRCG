@@ -268,7 +268,7 @@
       catch(e){pending.remove();message('I could not read the catalog right now. Please try again or open the catalog.','bot',[{href:'catalog.html',label:'Browse catalog →'}]);}
       finally{busy=false;btn.disabled=false;$('#rcChatReset').disabled=false;}
     }
-    const welcome='Hi! Try “Find solar panels in 20k” or “Show products under 50,000 taka”. I can search the catalog, compare prices and minimum orders, help with business planning, and track preview shipments. All responses run locally.';
+    const welcome='Hello! Welcome to Real Capita. How can I assist you today?';
     function open(state){panel.hidden=!state;toggle.setAttribute('aria-expanded',String(state));if(state)input.focus();else toggle.focus();}
     toggle.addEventListener('click',()=>open(panel.hidden));$('#rcChatClose').addEventListener('click',()=>open(false));$('#rcChatReset').addEventListener('click',()=>{if(busy)return;lastSearch='';lastProducts=[];lastTracking='';businessMode=false;lastBudget=null;lastMode='unit';lastQty=null;msgs.replaceChildren();message(welcome);input.focus();});panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();open(false);}});
     $('#rcChatForm').addEventListener('submit',e=>{e.preventDefault();send(input.value);});$$('[data-question]',wrap).forEach(b=>b.addEventListener('click',()=>send(b.dataset.question)));message(welcome);
